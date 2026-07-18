@@ -1,0 +1,205 @@
+import tkinter as tk
+from tkinter import messagebox, ttk, simpledialog, Toplevel
+import qrcode, smtplib, sqlite3
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from PIL import Image, ImageTk
+from datetime import datetime, timedelta
+
+TITLE_FONT=("Comic Sans MS",30,"bold")
+HEADING_FONT=("Arial",18,"bold")
+LABEL_FONT=("Arial",14)
+BUTTON_FONT=("Arial",15,"bold")
+LISTBOX_FONT=("Courier",12)
+BG_COLOR="#2e2e2e"
+FG_COLOR="white"
+FRAME_BG="#444444"
+ACCENT_COLOR="#00aaff"
+
+EMAIL_ADDRESS="xyz@gmail.com"
+EMAIL_PASSWORD="rapw uzzx mpjk avag"
+
+def send_receipt_email(to_email, subject, body):
+    msg=MIMEMultipart()
+    msg['From']=EMAIL_ADDRESS
+    msg['To']=to_email
+    msg['Subject']=subject
+    msg.attach(MIMEText(body,'plain'))
+    try:
+        server=smtplib.SMTP("smtp.gmail.com",587)
+        server.starttls()
+        server.login(EMAIL_ADDRESS,EMAIL_PASSWORD)
+        server.send_message(msg)
+        return True
+    except: return False
+
+conn=sqlite3.connect("pessa_bus.db")
+cursor=conn.cursor()
+cursor.execute("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,username TEXT,password TEXT,email TEXT)")
+cursor.execute("""CREATE TABLE IF NOT EXISTS buses(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,route TEXT,type TEXT,price INTEGER,time TEXT,seats INTEGER,default_seats INTEGER,last_reset TEXT)""")
+cursor.execute("""CREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY AUTOINCREMENT,passenger TEXT,mobile TEXT,email TEXT,source TEXT,dest TEXT,bus_name TEXT,bus_route TEXT,bus_type TEXT,seats INTEGER,total INTEGER,seat_numbers TEXT)""")
+conn.commit()
+
+def reset_old_buses():
+    cursor.execute("SELECT id,seats,default_seats,last_reset FROM buses")
+    for bus_id,seats,default_seats,last_reset in cursor.fetchall():
+        if default_seats is None:
+            cursor.execute("UPDATE buses SET default_seats=?,last_reset=? WHERE id=?",(seats,datetime.now().strftime("%Y-%m-%d %H:%M:%S"),bus_id))
+            continue
+        if last_reset:
+            try:
+                last_reset_time=datetime.strptime(last_reset,"%Y-%m-%d %H:%M:%S")
+                if datetime.now()-last_reset_time>timedelta(hours=24):
+                    cursor.execute("UPDATE buses SET seats=?,last_reset=? WHERE id=?",(default_seats,datetime.now().strftime("%Y-%m-%d %H:%M:%S"),bus_id))
+            except: pass
+    conn.commit()
+reset_old_buses()
+
+cursor.execute("SELECT COUNT(*) FROM buses")
+if cursor.fetchone()[0]==0:
+    buses_data=[("City Express","Agra → Mathura","AC",400,"8:00 AM",30),("Yatra Bus","Agra → Lucknow","Non-AC",350,"10:30 AM",50),("Royal Travels","Delhi → Bareilly","AC",500,"1:00 PM",37),("Super Deluxe","Agra → Kanpur","Non-AC",300,"5:00 PM",55),("GreenLine","Mathura → Jaipur","AC",450,"7:15 AM",25)]
+    cursor.executemany("INSERT INTO buses(name,route,type,price,time,seats,default_seats,last_reset) VALUES(?,?,?,?,?,?,?,?)",[(d[0],d[1],d[2],d[3],d[4],d[5],d[5],datetime.now().strftime("%Y-%m-%d %H:%M:%S")) for d in buses_data])
+    conn.commit()
+
+root=tk.Tk()
+root.title("🚌 PESSA Bus Ticket Booking")
+root.attributes("-fullscreen",True)
+root.config(bg=BG_COLOR)
+
+def main_window():
+    for widget in root.winfo_children(): widget.destroy()
+    tk.Label(root,text="✨ PESSA BUS TICKET BOOKING ✨",font=TITLE_FONT,bg=BG_COLOR,fg=ACCENT_COLOR).pack(pady=(20,0))
+    tk.Label(root,text="Made with ❤ by Team PESSA",font=("Arial",14,"italic"),fg="gray",bg=BG_COLOR).pack(pady=(0,10))
+    screen_width,screen_height=root.winfo_screenwidth(),root.winfo_screenheight()
+    INPUT_FRAME_WIDTH=int(screen_width*0.40);INPUT_FRAME_HEIGHT=int(screen_height*0.70)
+    BUS_FRAME_WIDTH=int(screen_width*0.50);BUS_FRAME_HEIGHT=INPUT_FRAME_HEIGHT
+    x_center=screen_width//2;x_input_frame=x_center-INPUT_FRAME_WIDTH-20;x_bus_frame=x_center+20
+    frame=tk.Frame(root,relief="ridge",bd=4,bg=FRAME_BG)
+    frame.place(x=x_input_frame,y=150,width=INPUT_FRAME_WIDTH,height=INPUT_FRAME_HEIGHT)
+    def create_input_widget(parent,row,text,widget_class=tk.Entry,options=None):
+        tk.Label(parent,text=text,font=LABEL_FONT,bg=FRAME_BG,fg=FG_COLOR).grid(row=row,column=0,padx=15,pady=15,sticky="w")
+        if widget_class==ttk.Combobox:
+            widget=widget_class(parent,values=options,width=30,font=LABEL_FONT)
+            widget.set(options[0] if options else '')
+        else:
+            widget=widget_class(parent,width=30,font=LABEL_FONT,bd=2)
+        widget.grid(row=row,column=1,padx=15,pady=15,sticky="ew")
+        return widget
+    entry_name=create_input_widget(frame,0,"👤 Passenger Name:")
+    entry_mobile=create_input_widget(frame,1,"📞 Mobile Number:")
+    entry_email=create_input_widget(frame,2,"📧 Email:")
+    entry_source=create_input_widget(frame,3,"🛫 Source City:")
+    entry_destination=create_input_widget(frame,4,"🛬 Destination City:")
+    bus_type=create_input_widget(frame,5,"🚌 Bus Type:",widget_class=ttk.Combobox,options=["AC","Non-AC"])
+    entry_seats=create_input_widget(frame,6,"💺 Seats to Book:")
+    frame.grid_columnconfigure(0,weight=1);frame.grid_columnconfigure(1,weight=1)
+    bus_frame=tk.Frame(root,relief="ridge",bd=4,bg=FRAME_BG)
+    bus_frame.place(x=x_bus_frame,y=150,width=BUS_FRAME_WIDTH,height=BUS_FRAME_HEIGHT)
+    tk.Label(bus_frame,text="🚌 Available Buses & Routes",font=HEADING_FONT,bg=FRAME_BG,fg=FG_COLOR).pack(pady=10)
+    bus_listbox=tk.Listbox(bus_frame,width=BUS_FRAME_WIDTH,height=20,font=LISTBOX_FONT,bg="#666666",fg=FG_COLOR,selectbackground=ACCENT_COLOR,selectforeground="black",bd=0,highlightthickness=0)
+    bus_listbox.pack(padx=20,pady=5,fill="both",expand=True)
+    def refresh_bus_listbox():
+        bus_listbox.delete(0,tk.END)
+        cursor.execute("SELECT * FROM buses")
+        for row in cursor.fetchall():
+            bus_listbox.insert(tk.END,f"{row[1]:<15} | {row[2]:<25} | {row[3]:<7} | 💺 {row[6]:<3} | ₹{row[4]:<5} | ⏰ {row[5]:<8}")
+    refresh_bus_listbox()
+    current_booking_data={}
+    def book_ticket():
+        nonlocal current_booking_data
+        name,mobile,email,source,dest,btype,seats_to_book=entry_name.get(),entry_mobile.get(),entry_email.get(),entry_source.get(),entry_destination.get(),bus_type.get(),entry_seats.get()
+        selected=bus_listbox.curselection()
+        if not all([name,mobile,email,source,dest,btype,seats_to_book]) or not selected:
+            messagebox.showwarning("⚠","Fill all details and select bus!");return
+        try:
+            seats_to_book=int(seats_to_book)
+            if seats_to_book<=0:messagebox.showwarning("⚠","Invalid seat count!");return
+        except:messagebox.showwarning("⚠","Invalid seats!");return
+        bus_index=selected[0];cursor.execute("SELECT * FROM buses");all_buses=cursor.fetchall();selected_bus=all_buses[bus_index]
+        if seats_to_book>selected_bus[6]:messagebox.showinfo("😞","Not enough seats.");return
+        total_price=int(selected_bus[4]*seats_to_book)
+        current_booking_data={"name":name,"mobile":mobile,"email":email,"source":source,"dest":dest,"btype":btype,"bus":selected_bus,"seats":seats_to_book,"total":total_price}
+        upi_payment(total_price)
+    def upi_payment(total_price):
+        pay_window=Toplevel(root);pay_window.title("💰 UPI Payment");pay_window.geometry("500x700");pay_window.config(bg=BG_COLOR)
+        tk.Label(pay_window,text="💸 Pay with UPI",font=HEADING_FONT,bg=BG_COLOR,fg=FG_COLOR).pack(pady=10)
+        tk.Label(pay_window,text=f"Amount to Pay: ₹{total_price}",font=LABEL_FONT,bg=BG_COLOR,fg=ACCENT_COLOR).pack(pady=10)
+        tk.Label(pay_window,text="Enter UPI ID:",font=LABEL_FONT,bg=BG_COLOR,fg=FG_COLOR).pack(pady=5)
+        upi_entry=tk.Entry(pay_window,width=35,font=LABEL_FONT,bd=2);upi_entry.pack(pady=5)
+        qr_label=tk.Label(pay_window,bg=BG_COLOR);qr_label.pack(pady=15)
+        def generate_qr():
+            upi_id=upi_entry.get().strip()
+            if not upi_id or "@" not in upi_id:messagebox.showwarning("⚠","Invalid UPI!");return
+            upi_link=f"upi://pay?pa={upi_id}&pn=PESSA%20Bus%20Service&am={total_price}&cu=INR"
+            qr=qrcode.QRCode(version=1,box_size=5,border=4)
+            qr.add_data(upi_link);qr.make(fit=True)
+            img=qr.make_image(fill_color="black",back_color="white").convert('RGB').resize((250,250))
+            img_tk=ImageTk.PhotoImage(img);qr_label.config(image=img_tk);qr_label.image=img_tk
+        def confirm_payment():
+            if not getattr(qr_label,"image",None):messagebox.showwarning("⚠","Generate QR first!");return
+            messagebox.showinfo("✅","Payment Successful!");pay_window.destroy();book_ticket_finalize()
+        tk.Button(pay_window,text="Generate QR 📱",command=generate_qr,bg="#20b2aa",fg="white",font=BUTTON_FONT,width=20).pack(pady=10)
+        tk.Button(pay_window,text="I’ve Paid ✅",command=confirm_payment,bg="#008000",fg="white",font=BUTTON_FONT,width=20).pack(pady=15)
+    def book_ticket_finalize():
+        data=current_booking_data;bus=data["bus"]
+        cursor.execute("SELECT seats,default_seats FROM buses WHERE id=?",(bus[0],))
+        remaining_seats,total_seats=cursor.fetchone()
+        start_seat=total_seats-remaining_seats+1
+        seat_numbers=[str(start_seat+i) for i in range(data["seats"])]
+        seat_str=", ".join(seat_numbers)
+        cursor.execute("UPDATE buses SET seats=seats-? WHERE id=?",(data["seats"],bus[0]))
+        conn.commit();refresh_bus_listbox()
+        cursor.execute("INSERT INTO bookings(passenger,mobile,email,source,dest,bus_name,bus_route,bus_type,seats,total,seat_numbers) VALUES(?,?,?,?,?,?,?,?,?,?,?)",(data["name"],data["mobile"],data["email"],data["source"],data["dest"],bus[1],bus[2],data["btype"],data["seats"],data["total"],seat_str))
+        conn.commit()
+        receipt=f"PESSA Bus Ticket Receipt\nPassenger: {data['name']}\nJourney: {data['source']} → {data['dest']}\nBus: {bus[1]} ({bus[3]} - {bus[5]})\nSeats: {seat_str}\nTotal Paid: ₹{data['total']}\nThank you for choosing PESSA!"
+        send_receipt_email(data["email"],"Your PESSA Bus Ticket Receipt",receipt)
+        messagebox.showinfo("🎉",f"Booking Confirmed!\nSeats: {seat_str}\nE-Receipt Sent.")
+    def cancel_ticket():
+        email=simpledialog.askstring("Cancel","Enter booking email:",parent=root)
+        if not email:return
+        cursor.execute("SELECT * FROM bookings WHERE email=?",(email,))
+        booking=cursor.fetchone()
+        if not booking:messagebox.showwarning("❌","No booking found.");return
+        cursor.execute("UPDATE buses SET seats=seats+? WHERE name=?",(booking[9],booking[6]));cursor.execute("DELETE FROM bookings WHERE email=?",(email,));conn.commit()
+        refresh_bus_listbox();messagebox.showinfo("✅",f"Booking for {email} cancelled.")
+    def open_admin_panel():
+        admin=Toplevel(root);admin.title("Admin");admin.geometry("1000x500");admin.config(bg=BG_COLOR)
+        tk.Label(admin,text="🛠 ADMIN PANEL",font=HEADING_FONT,bg=BG_COLOR,fg=ACCENT_COLOR).pack(pady=15)
+        style=ttk.Style();style.theme_use("default")
+        style.configure("Treeview",background="#666666",foreground=FG_COLOR,fieldbackground="#666666",font=('Arial',11))
+        tree=ttk.Treeview(admin,columns=("Passenger","Mobile","Email","Bus","Route","Seats","Total"),show="headings",height=15)
+        tree.pack(fill="both",expand=True,padx=20,pady=10)
+        for col in ("Passenger","Mobile","Email","Bus","Route","Seats","Total"):
+            tree.heading(col,text=col)
+        cursor.execute("SELECT passenger,mobile,email,bus_name,bus_route,seats,total FROM bookings")
+        for row in cursor.fetchall():tree.insert("",tk.END,values=(row[0],row[1],row[2],row[3],row[4],row[5],f"₹{row[6]}"))
+    tk.Button(root,text="BOOK TICKET 🎟",command=book_ticket,bg="#008000",fg="white",font=BUTTON_FONT,width=25).place(relx=0.5,rely=0.90,anchor=tk.CENTER)
+    tk.Button(root,text="CANCEL TICKET ❌",command=cancel_ticket,bg="#b22222",fg="white",font=BUTTON_FONT,width=25).place(relx=0.20,rely=0.90,anchor=tk.CENTER)
+    tk.Button(root,text="ADMIN PANEL ⚙",command=open_admin_panel,bg="#20b2aa",fg="white",font=BUTTON_FONT,width=25).place(relx=0.80,rely=0.90,anchor=tk.CENTER)
+    tk.Button(root,text="EXIT 🚪",command=lambda:(conn.close(),root.destroy()),bg="#ff9999",font=("Arial",12,"bold")).place(relx=0.98,rely=0.03,anchor=tk.NE)
+
+def login_register_screen():
+    for widget in root.winfo_children(): widget.destroy()
+    root.config(bg=BG_COLOR)
+    tk.Label(root,text="🚌 Welcome to PESSA Bus Booking",font=TITLE_FONT,bg=BG_COLOR,fg=ACCENT_COLOR).pack(pady=30)
+    frame=tk.Frame(root,bg=FRAME_BG,padx=40,pady=40);frame.pack(pady=50)
+    tk.Label(frame,text="Username",bg=FRAME_BG,fg=FG_COLOR,font=LABEL_FONT).grid(row=0,column=0,pady=10,sticky="w")
+    username=tk.Entry(frame,font=LABEL_FONT);username.grid(row=0,column=1)
+    tk.Label(frame,text="Password",bg=FRAME_BG,fg=FG_COLOR,font=LABEL_FONT).grid(row=1,column=0,pady=10,sticky="w")
+    password=tk.Entry(frame,show="*",font=LABEL_FONT);password.grid(row=1,column=1)
+    def register():
+        user=username.get().strip();pwd=password.get().strip()
+        if not user or not pwd:messagebox.showwarning("⚠","Enter both fields!");return
+        email=simpledialog.askstring("Email","Enter your email:",parent=root)
+        cursor.execute("INSERT INTO users(username,password,email) VALUES(?,?,?)",(user,pwd,email));conn.commit()
+        messagebox.showinfo("✅","Registered Successfully! Please login.")
+    def login():
+        user=username.get().strip();pwd=password.get().strip()
+        cursor.execute("SELECT * FROM users WHERE username=? AND password=?",(user,pwd))
+        if cursor.fetchone():messagebox.showinfo("✅","Login Successful!");main_window()
+        else:messagebox.showerror("❌","Invalid credentials.")
+    tk.Button(frame,text="Login",command=login,bg="#008000",fg="white",font=BUTTON_FONT,width=15).grid(row=2,column=0,pady=20)
+    tk.Button(frame,text="Register",command=register,bg="#20b2aa",fg="white",font=BUTTON_FONT,width=15).grid(row=2,column=1,pady=20)
+
+login_register_screen()
+root.mainloop()
